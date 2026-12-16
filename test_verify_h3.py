@@ -20,3 +20,7 @@ class PromptTest(unittest.TestCase):
             graph['6']['inputs']['prompt'] = changed
             self.assertIn('error', checked(job))
         render.assert_called_once_with(job)
+        resize = {'input': {'workflow': {str(i): {'class_type': kind} for i, kind in
+                                       enumerate(('LoadImage', 'ImageScaleBy', 'SaveImage'))}}}
+        self.assertEqual(checked(resize), render.return_value)
+        self.assertEqual(render.call_count, 2)

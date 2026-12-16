@@ -7,6 +7,11 @@ def checked_handler(handler):
     def checked(job):
         payload = job['input']
         graph = payload['workflow']
+        # The existing deterministic resize graph never runs a model.
+        nodes = {item.get('class_type') for item in graph.values()}
+        if len(graph) == 3 and nodes in ({'LoadImage', 'ImageScale', 'SaveImage'},
+                                          {'LoadImage', 'ImageScaleBy', 'SaveImage'}):
+            return handler(job)
         node = graph.get('6', {})
         prompt = node.get('inputs', {}).get('prompt')
         expected = payload.get('prompt_sha256')
