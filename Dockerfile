@@ -19,6 +19,8 @@ RUN python -c "import urllib.request; urllib.request.urlretrieve('https://codelo
     && pip install --no-cache-dir torch==2.11.0 torchvision==0.26.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128 \
     && pip install --no-cache-dir -r /comfyui/requirements.txt
 
+COPY configure_literal.py token_gen_literal.py /
+RUN python /configure_literal.py
 COPY download_models.py /download_models.py
 COPY configure_native_precision.py /configure_native_precision.py
 COPY start_worker.py /start_worker.py
