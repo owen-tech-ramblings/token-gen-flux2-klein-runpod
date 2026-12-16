@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Download and verify pinned FLUX 3 Image Klein model files."""
+"""Download and verify pinned MiniMax H3 Image model files."""
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 from pathlib import Path
@@ -39,7 +40,21 @@ COMFY_MODEL_ROOT = Path(os.environ.get("COMFY_MODEL_ROOT", "/comfyui/models"))
 CHUNK_BYTES = 8 * 1024 * 1024
 PROGRESS_BYTES = 1024 * 1024 * 1024
 
-MODELS = ({'relative_path': 'diffusion_models/flux3-image-klein-bf16.safetensors', 'url': 'https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/ef6f1128660e522b96e359edcb800b1224d9a0d0/diffusion_models/flux3-image-klein-bf16.safetensors', 'size': 11097404512, 'sha256': 'c3e9813cdd049c831c836b2e9db61150e49a93fc1a4c63b256494642fee0bd7c', 'gated': True}, {'relative_path': 'text_encoders/qwen3.5_9b_flux3_prompt_upsampler_bf16.safetensors', 'url': 'https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/ef6f1128660e522b96e359edcb800b1224d9a0d0/text_encoders/qwen3.5_9b_flux3_prompt_upsampler_bf16.safetensors', 'size': 18819722392, 'sha256': 'f5062a1fba3e63afe5c88349a311903fec06c959b362f1247127e63d5c860ed4', 'gated': True}, {'relative_path': 'text_encoders/qwen3vl_4b_bf16.safetensors', 'url': 'https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/ef6f1128660e522b96e359edcb800b1224d9a0d0/text_encoders/qwen3vl_4b_bf16.safetensors', 'size': 8875719408, 'sha256': 'f0b24fc5c8d7c0ea6ca909da14c20af5cac53f22506be942c6c956f838b9630f', 'gated': True}, {'relative_path': 'vae/flux2-vae.safetensors', 'url': 'https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/ef6f1128660e522b96e359edcb800b1224d9a0d0/vae/flux2-vae.safetensors', 'size': 336211292, 'sha256': '868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3', 'gated': True})
+MODELS = ({'relative_path': 'diffusion_models/minimax_h3_image_pruned_bf16.safetensors',
+  'url': 'https://huggingface.co/Comfy-Org/MiniMax-H3-Image/resolve/bacff39403ac8e4a4cb6e34d5a130455b3da3bf2/diffusion_models/minimax_h3_image_pruned_bf16.safetensors',
+  'size': 40234657162,
+  'sha256': 'a767f5325db019588b3491a93d80288d336c826a7aeb87bec67675e554367222',
+  'gated': False},
+ {'relative_path': 'text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors',
+  'url': 'https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors',
+  'size': 51506295256,
+  'sha256': '600d567f6a9629c8574e8e7041b199bdd9c59a986afa7906910a81919610607d',
+  'gated': False},
+ {'relative_path': 'vae/minimax_h3_image_vae_fp16.safetensors',
+  'url': 'https://huggingface.co/Comfy-Org/MiniMax-H3-Image/resolve/bacff39403ac8e4a4cb6e34d5a130455b3da3bf2/vae/minimax_h3_image_vae_fp16.safetensors',
+  'size': 1168505312,
+  'sha256': 'd80e9c2e5cfc9844869961ff5a58c9a9e52182df6bfb30b26018dd7f348721af',
+  'gated': False})
 
 
 def selected_models(relative_path: str) -> tuple[dict[str, object], ...]:
@@ -98,7 +113,7 @@ def download_model(model: dict[str, object], token: str) -> None:
         raise RuntimeError(
             f"HF_TOKEN is required to download the gated model: {relative_path}"
         )
-    base_headers = {"User-Agent": "token-gen-flux3-bootstrap/1.0"}
+    base_headers = {"User-Agent": "token-gen-h3-bootstrap/1.0"}
     if bool(model["gated"]):
         base_headers["Authorization"] = f"Bearer {token}"
 
@@ -193,8 +208,12 @@ def main() -> None:
         )
     MODEL_ROOT.mkdir(parents=True, exist_ok=True)
     token = os.environ.get("HF_TOKEN", "").strip()
-    for model in selected_models(os.environ.get("MODEL_RELATIVE_PATH", "")):
-        download_model(model, token)
+    models = selected_models(os.environ.get("MODEL_RELATIVE_PATH", ""))
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        pending = [pool.submit(download_model, model, token) for model in models]
+        for task in pending:
+            task.result()
+    for model in models:
         link_model(model)
 
 
