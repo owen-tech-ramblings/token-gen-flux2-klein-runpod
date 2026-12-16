@@ -1,4 +1,4 @@
-"""Upload original PNG bytes outside RunPod's bounded JSON result envelope."""
+"""Transfer original inputs and PNG outputs outside RunPod's bounded JSON result envelope."""
 import base64
 import hashlib
 import json
@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 CHUNK_BYTES = 8 * 1024 * 1024
+MAX_INPUT_BYTES = 70 * 1024 * 1024
 MAX_BYTES = 256 * 1024 * 1024
 ORIGIN = 'https://token-gen-api.owenonthenet.com'
 
@@ -37,7 +38,7 @@ def validate(value):
     return value
 
 
-def request(transfer, method, suffix, body):
+def request(transfer, method, suffix, body, *, expected_bytes=None):
     opener = build_opener(NoRedirect())
     for attempt in range(3):
         validate(transfer)
@@ -47,6 +48,11 @@ def request(transfer, method, suffix, body):
                                'User-Agent': 'Token-Gen-ImageTransfer/1.0'})
         try:
             with opener.open(req, timeout=90) as response:
+                if expected_bytes is not None:
+                    raw = response.read(expected_bytes + 1)
+                    if response.status != 200 or len(raw) != expected_bytes:
+                        raise DeliveryError('Original image input chunk length mismatch.')
+                    return raw
                 raw = response.read(4097)
                 if response.status != 200 or len(raw) > 4096:
                     raise DeliveryError('Native image delivery returned an invalid acknowledgement.')
@@ -102,11 +108,49 @@ def deliver(result, transfer, provider_id):
     return {**result, 'images': delivered}
 
 
+def restore_inputs(job, transfer):
+    """Fetch only gateway-issued input slots, never a caller-supplied URL."""
+    payload = job['input']
+    if 'image_inputs' not in payload:
+        return job
+    entries = payload['image_inputs']
+    provider_id = job.get('id')
+    if (not isinstance(entries, list) or not 1 <= len(entries) <= 11 or 'images' in payload
+            or not isinstance(provider_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,256}', provider_id)):
+        raise DeliveryError('Invalid original image input manifest.')
+    total, names = 0, set()
+    for entry in entries:
+        if (not isinstance(entry, dict) or type(entry.get('bytes')) is not int or entry['bytes'] <= 0
+                or not isinstance(entry.get('name'), str)
+                or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}\.(png|jpg|webp)', entry['name'])
+                or entry['name'] in names or not isinstance(entry.get('sha256'), str)
+                or not re.fullmatch(r'[a-f0-9]{64}', entry['sha256'])):
+            raise DeliveryError('Invalid original image input descriptor.')
+        total += entry['bytes']
+        names.add(entry['name'])
+    if total > MAX_INPUT_BYTES:
+        raise DeliveryError('Original image inputs exceed the transfer budget.')
+    body = json.dumps({'provider_id': provider_id}).encode()
+    images = []
+    for index, entry in enumerate(entries):
+        original = bytearray()
+        for chunk, offset in enumerate(range(0, entry['bytes'], CHUNK_BYTES)):
+            size = min(CHUNK_BYTES, entry['bytes'] - offset)
+            original.extend(request(transfer, 'POST', f'/inputs/{index}/chunks/{chunk}',
+                                    body, expected_bytes=size))
+        if len(original) != entry['bytes'] or hashlib.sha256(original).hexdigest() != entry['sha256']:
+            raise DeliveryError('Original image input verification failed.')
+        images.append({'name': entry['name'], 'image': base64.b64encode(original).decode('ascii')})
+    restored = dict(payload, images=images)
+    del restored['image_inputs']
+    return dict(job, input=restored)
+
+
 def wrap_handler(handler):
     def wrapped(job):
         try:
             transfer = validate(job.get('input', {}).get('image_transfer'))
-            return deliver(handler(job), transfer, job.get("id"))
+            return deliver(handler(restore_inputs(job, transfer)), transfer, job.get("id"))
         except DeliveryError as exc:
             return {'error': str(exc)}
     return wrapped

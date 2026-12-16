@@ -39,3 +39,13 @@ SHA-256 receipt, and returns only compact file descriptors to RunPod. No image
 resizing or recompression is used for transport. Missing capabilities and failed
 uploads fail explicitly. The pinned upstream ComfyUI handler still runs the
 workflow; `native_handler.py` wraps its result delivery.
+
+## Large reference images
+
+Small requests keep the existing inline format. For larger edits the gateway
+sends ordered input descriptors under `image_inputs` and the same short-lived
+transfer capability. Before inference, the worker requests each original in
+bounded chunks from the fixed gateway origin, supplies the actual job ID and
+verifies the complete length and SHA-256. The upstream handler receives the
+original bytes, including any alpha and mask. Failure stops before inference.
+Roll the worker out before enabling this input format at the gateway.
