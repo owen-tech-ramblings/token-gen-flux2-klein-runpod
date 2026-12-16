@@ -5,7 +5,9 @@ This release serves MiniMax H3 Image through the native ComfyUI node.
 The generator and text encoder run in BF16 with full FP32 VAE computation.
 The API supplies six Euler/simple steps with CFG 1 and a 4096 × 4096 default.
 The conditioning node receives the original UTF-8 prompt. The wrapper checks
-its SHA-256 digest before generation. No caption generator is installed.
+its SHA-256 digest before generation. The pinned H3 tokenizer bypasses SD
+embedding syntax and rejects token streams that cannot reproduce the entire
+text exactly. No caption generator is installed.
 
 The Dockerfile pins ComfyUI and verifies the archive. The bootstrap pins
 three public Comfy-Org model files to revisions, byte sizes and SHA-256 hashes.
