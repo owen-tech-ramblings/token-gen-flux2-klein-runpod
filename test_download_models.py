@@ -19,15 +19,15 @@ class DownloadModelsTests(unittest.TestCase):
         # Changing the default back to FP8, the small decoder, or automatic
         # startup casting must fail at the consuming bootstrap/start boundary.
         fixtures = {
-            "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/ef6f1128660e522b96e359edcb800b1224d9a0d0/text_encoders/qwen3.5_9b_flux3_prompt_upsampler_bf16.safetensors": b"native-upsampler",
-            "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/ef6f1128660e522b96e359edcb800b1224d9a0d0/diffusion_models/flux3-image-klein-bf16.safetensors": b"native-diffusion",
-            "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/ef6f1128660e522b96e359edcb800b1224d9a0d0/text_encoders/qwen3vl_4b_bf16.safetensors": b"native-encoder",
-            "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/ef6f1128660e522b96e359edcb800b1224d9a0d0/vae/flux2-vae.safetensors": b"full-native-vae",
+            'https://huggingface.co/Comfy-Org/MiniMax-H3-Image/resolve/bacff39403ac8e4a4cb6e34d5a130455b3da3bf2/diffusion_models/minimax_h3_image_pruned_bf16.safetensors': b'native-diffusion',
+            'https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors': b'native-encoder',
+            'https://huggingface.co/Comfy-Org/MiniMax-H3-Image/resolve/bacff39403ac8e4a4cb6e34d5a130455b3da3bf2/vae/minimax_h3_image_vae_fp16.safetensors': b'full-native-vae',
         }
 
         def fixture_urlopen(request, timeout):
             self.assertEqual(timeout, 120)
             self.assertIn(request.full_url, fixtures)
+            self.assertFalse(request.has_header("Authorization"))
             return io.BytesIO(fixtures[request.full_url])
 
         fixture_models = tuple(
@@ -41,10 +41,9 @@ class DownloadModelsTests(unittest.TestCase):
             import start_worker
 
             expected = {
-                "text_encoders/qwen3.5_9b_flux3_prompt_upsampler_bf16.safetensors": b"native-upsampler",
-                "diffusion_models/flux3-image-klein-bf16.safetensors": b"native-diffusion",
-                "text_encoders/qwen3vl_4b_bf16.safetensors": b"native-encoder",
-                "vae/flux2-vae.safetensors": b"full-native-vae",
+                'diffusion_models/minimax_h3_image_pruned_bf16.safetensors': b'native-diffusion',
+                'text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors': b'native-encoder',
+                'vae/minimax_h3_image_vae_fp16.safetensors': b'full-native-vae',
             }
             launched = []
 
@@ -69,8 +68,8 @@ class DownloadModelsTests(unittest.TestCase):
                 start_worker.main()
             self.assertEqual(launched, [True])
 
-            cached_diffusion = root / "models/diffusion_models/flux3-image-klein-bf16.safetensors"
-            intact = expected["diffusion_models/flux3-image-klein-bf16.safetensors"]
+            cached_diffusion = root / "models/diffusion_models/minimax_h3_image_pruned_bf16.safetensors"
+            intact = expected["diffusion_models/minimax_h3_image_pruned_bf16.safetensors"]
             cached_diffusion.write_bytes(intact[:-1] + b"!")
             marker = cached_diffusion.with_name(cached_diffusion.name + ".sha256")
             self.assertEqual(marker.read_text().strip(), hashlib.sha256(intact).hexdigest())
@@ -80,11 +79,12 @@ class DownloadModelsTests(unittest.TestCase):
                 patch.object(download_models, "MODEL_ROOT", root / "models"),
                 patch.object(download_models, "COMFY_MODEL_ROOT", root / "models"),
                 patch.object(download_models, "MODELS", fixture_models),
-                patch.object(download_models, "urlopen", fixture_urlopen),
+                patch.object(download_models, "urlopen", side_effect=OSError("offline")),
+                patch.object(download_models.time, "sleep"),
                 patch.dict(os.environ, {"HF_TOKEN": "", "MODEL_RELATIVE_PATH": ""}),
                 patch.object(start_worker.os, "execv", lambda *_args: refused_launches.append(True)),
             ):
-                with self.assertRaisesRegex(RuntimeError, "HF_TOKEN is required"):
+                with self.assertRaisesRegex(RuntimeError, "failed to download"):
                     start_worker.main()
             self.assertEqual(refused_launches, [])
             with (
@@ -98,10 +98,10 @@ class DownloadModelsTests(unittest.TestCase):
                 start_worker.main()
             self.assertEqual(launched, [True, True])
 
-            for failure in ("missing_token", "denied_access", "wrong_checksum", "partial_selection"):
+            for failure in ("denied_access", "wrong_checksum", "partial_selection"):
                 with self.subTest(failure=failure):
                     models = fixture_models
-                    token = "" if failure == "missing_token" else "fixture"
+                    token = ""
                     if failure == "wrong_checksum":
                         models = ({**models[0], "sha256": "0" * 64}, *models[1:])
 
@@ -115,6 +115,7 @@ class DownloadModelsTests(unittest.TestCase):
                         patch.object(download_models, "COMFY_MODEL_ROOT", root / failure),
                         patch.object(download_models, "MODELS", models),
                         patch.object(download_models, "urlopen", failure_urlopen),
+                        patch.object(download_models.time, "sleep"),
                         patch.object(download_models.time, "sleep", lambda _seconds: None),
                         patch.dict(os.environ, {"HF_TOKEN": token, "MODEL_RELATIVE_PATH": str(models[1]["relative_path"]) if failure == "partial_selection" else ""}),
                         patch.object(start_worker.os, "execv", lambda *_args: self.fail("unverified worker launched")),
