@@ -52,4 +52,35 @@ class ImageDeliveryTests(unittest.TestCase):
             self.assertEqual(sent.get_header('Authorization'),'Bearer '+cap['token'])
         self.assertIsNone(delivery.NoRedirect().redirect_request(None,None,302,'',{},'https://other.test'))
 
-if __name__=='__main__':unittest.main()
+
+class InputTransferTests(unittest.TestCase):
+    def test_originals_verified_before_inference(self):
+        cap = ImageDeliveryTests().capability()
+        source = b'a' * (delivery.CHUNK_BYTES + 23)
+        mask = b'mask'
+        entries = [{'name': name, 'bytes': len(body), 'sha256': hashlib.sha256(body).hexdigest()}
+                   for name, body in [('source.png', source), ('mask.png', mask)]]
+        job = {'id': 'test-job', 'input': {'image_transfer': cap, 'image_inputs': entries}}
+        handler = Mock(return_value={'error': 'stop before inference'})
+        wrapped = delivery.wrap_handler(handler)
+        with patch.object(delivery, 'request', side_effect=[source[:-23], source[-23:], mask]) as fetch:
+            self.assertEqual(wrapped(job), handler.return_value)
+            self.assertEqual(fetch.call_count, 3)
+            self.assertEqual(fetch.call_args.args[2], '/inputs/1/chunks/0')
+            self.assertEqual(json.loads(fetch.call_args.args[3]), {'provider_id': job['id']})
+            self.assertEqual(fetch.call_args.kwargs['expected_bytes'], len(mask))
+        inputs = handler.call_args.args[0]['input']
+        self.assertNotIn('image_inputs', inputs)
+        self.assertEqual([base64.b64decode(x['image']) for x in inputs['images']], [source, mask])
+        handler.reset_mock()
+        with patch.object(delivery, 'request', return_value=b'bad'):
+            self.assertIn('verification failed', wrapped(job)['error'])
+        entries[0]['name'] = '../source.png'
+        with patch.object(delivery, 'request') as fetch:
+            self.assertIn('Invalid', wrapped(job)['error'])
+            fetch.assert_not_called()
+        handler.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
